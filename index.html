@@ -1,0 +1,523 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<title>오큘러스 VR — 좌/우 분할 흑백 마스크 비디오 뷰어</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+  
+  /* VR UI 스타일 */
+  #vr-ui{
+    position:fixed;left:20px;top:20px;z-index:30;display:flex;gap:15px;flex-wrap:wrap;align-items:center;
+    background:rgba(10,10,10,.85);color:#eee;border-radius:15px;padding:15px 20px;backdrop-filter:blur(10px);
+    border: 2px solid rgba(255,255,255,0.1);
+  }
+  
+  #vr-ui label{font-size:14px;opacity:.95;font-weight:500}
+  button,input[type="file"],select{
+    background:linear-gradient(135deg, #2a2a2a, #1a1a1a);color:#fff;border:1px solid #555;border-radius:10px;
+    padding:8px 15px;cursor:pointer;font-size:13px;transition:all 0.2s ease;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+  }
+  button:hover,input[type="file"]:hover,select:hover{
+    background:linear-gradient(135deg, #3a3a3a, #2a2a2a);border-color:#777;transform:translateY(-1px);
+    box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+  }
+  
+  #vr-hint{
+    position:fixed;bottom:20px;left:20px;color:#bbb;font-size:13px;opacity:.8;z-index:30;
+    background:rgba(0,0,0,0.7);padding:10px 15px;border-radius:10px;backdrop-filter:blur(5px);
+  }
+  
+  #vr-status{
+    position:fixed;top:20px;right:20px;z-index:30;background:rgba(0,100,0,0.8);color:#fff;
+    padding:10px 15px;border-radius:10px;font-size:14px;font-weight:bold;
+  }
+  
+  canvas{display:block}
+  
+  /* VR 컨트롤러 표시 */
+  .vr-controller{
+    position:fixed;width:20px;height:20px;background:rgba(255,255,255,0.8);border-radius:50%;
+    border:2px solid #fff;z-index:25;pointer-events:none;transition:all 0.1s ease;
+  }
+  
+  /* VR 에디터 윈도우 */
+  #vr-editor{
+    position:fixed;right:20px;top:20px;z-index:40;display:none;flex-direction:column;gap:10px;
+    background:rgba(15,15,15,.9);border:2px solid rgba(255,255,255,0.2);border-radius:15px;
+    padding:15px;box-shadow:0 10px 40px rgba(0,0,0,.7);backdrop-filter:blur(15px);
+    width: 400px;max-height: 80vh;overflow-y: auto;
+  }
+  
+  #vr-editor h3{margin:0;font-size:16px;color:#ddd;text-align:center}
+  .vr-controls{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:center}
+  .vr-controls label{font-size:13px;color:#ddd}
+  #vr-editor-canvas{display:block;background:#000;border-radius:10px;border:2px solid #333;margin:10px 0}
+  .vr-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .vr-grow{flex:1}
+  
+  /* VR 모드 전환 버튼 */
+  #enter-vr{
+    background:linear-gradient(135deg, #4CAF50, #45a049);border:none;color:white;
+    font-weight:bold;font-size:16px;padding:12px 20px;border-radius:10px;
+    box-shadow:0 4px 15px rgba(76,175,80,0.3);
+  }
+  #enter-vr:hover{background:linear-gradient(135deg, #45a049, #3d8b40);transform:translateY(-2px)}
+  
+  /* VR 환경에서 숨길 요소들 */
+  .vr-hidden{display:none !important;}
+</style>
+</head>
+<body>
+  <!-- VR 상태 표시 -->
+  <div id="vr-status">VR 준비됨</div>
+  
+  <!-- VR UI 컨트롤 -->
+  <div id="vr-ui">
+    <button id="enter-vr">VR 모드 진입</button>
+    <button id="exit-vr" style="display:none;">VR 모드 종료</button>
+    
+    <label>비디오: <input id="fileVideo" type="file" accept="video/*" /></label>
+    <button id="play">재생/일시정지</button>
+    <label>마스크 오버레이 <input id="showMask" type="checkbox" checked></label>
+
+    <label>Left 모드:
+      <select id="leftMode">
+        <option value="none">원본</option>
+        <option value="full">전체 흑백</option>
+        <option value="stripe">세로 한 줄 흑백</option>
+      </select>
+    </label>
+    <button id="clearLeft">Left 마스크 지우기</button>
+
+    <label>Right 모드:
+      <select id="rightMode">
+        <option value="none">원본</option>
+        <option value="full">전체 흑백</option>
+        <option value="stripe">세로 한 줄 흑백</option>
+      </select>
+    </label>
+    <button id="clearRight">Right 마스크 지우기</button>
+
+    <button id="toggleEditor">입력 윈도우 열기/숨기기</button>
+  </div>
+
+  <div id="vr-hint">
+    VR 팁: VR 모드에서 컨트롤러로 UI를 조작하세요. "입력 윈도우"를 열고 대상(왼/오)을 고른 뒤, 캔버스에서 **수평 드래그**로 세로 직사각형의 위치/폭을 지정하세요.
+  </div>
+
+  <!-- VR 컨트롤러 표시 -->
+  <div id="controller-left" class="vr-controller" style="display:none;"></div>
+  <div id="controller-right" class="vr-controller" style="display:none;"></div>
+
+  <!-- VR 에디터 윈도우 -->
+  <div id="vr-editor">
+    <h3>VR 마스크 에디터</h3>
+    <div class="vr-row">
+      <label>대상:
+        <select id="editSide">
+          <option value="left">왼쪽(L)</option>
+          <option value="right">오른쪽(R)</option>
+        </select>
+      </label>
+      <button id="closeEditor">숨기기</button>
+    </div>
+
+    <canvas id="vr-editor-canvas" width="400" height="225"></canvas>
+
+    <div class="vr-controls">
+      <div class="vr-row" style="grid-column:1 / span 2;">
+        <div style="font-size:12px;opacity:.8">수평으로 드래그하면 전체 높이를 차지하는 <b>세로 직사각형</b>이 생성됩니다.</div>
+      </div>
+
+      <div class="vr-row" style="grid-column:1 / span 2;">
+        <input id="fname" class="vr-grow" placeholder="파일명 입력 (예: session01)" />
+        <button id="saveMask">저장(PNG)</button>
+        <label class="vr-row">불러오기 <input id="loadMask" type="file" accept="image/*" /></label>
+      </div>
+
+      <div class="vr-row" style="grid-column:1 / span 2;">
+        <button id="clearCurrent">현재 대상 마스크 지우기</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from "https://unpkg.com/three@0.160.0/build/three.module.js";
+    import { VRButton } from "https://unpkg.com/three@0.160.0/examples/jsm/webxr/VRButton.js";
+
+    // ========== VR 설정 ==========
+    let renderer, scene, camera;
+    let vrButton, vrSession = null;
+    let controller1, controller2;
+    let controllerGrip1, controllerGrip2;
+    let isVRActive = false;
+
+    // ========== Renderer / Scene / Camera ==========
+    function initVR() {
+      renderer = new THREE.WebGLRenderer({antialias:true, alpha:false});
+      renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+      renderer.xr.enabled = true;
+      document.body.appendChild(renderer.domElement);
+
+      scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x000000);
+
+      // VR 카메라 설정
+      camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+      camera.position.set(0, 1.6, 3);
+
+      // VR 버튼 생성
+      vrButton = VRButton.createButton(renderer);
+      document.getElementById('enter-vr').appendChild(vrButton);
+
+      // VR 컨트롤러 설정
+      setupVRControllers();
+
+      // VR 세션 이벤트
+      renderer.xr.addEventListener('sessionstart', onVRSessionStart);
+      renderer.xr.addEventListener('sessionend', onVRSessionEnd);
+
+      // 윈도우 리사이즈
+      window.addEventListener('resize', onWindowResize);
+    }
+
+    function setupVRControllers() {
+      // 컨트롤러 1
+      controller1 = renderer.xr.getController(0);
+      controller1.addEventListener('selectstart', onSelectStart);
+      controller1.addEventListener('selectend', onSelectEnd);
+      scene.add(controller1);
+
+      // 컨트롤러 2
+      controller2 = renderer.xr.getController(1);
+      controller2.addEventListener('selectstart', onSelectStart);
+      controller2.addEventListener('selectend', onSelectEnd);
+      scene.add(controller2);
+
+      // 컨트롤러 그립
+      controllerGrip1 = renderer.xr.getControllerGrip(0);
+      scene.add(controllerGrip1);
+
+      controllerGrip2 = renderer.xr.getControllerGrip(1);
+      scene.add(controllerGrip2);
+    }
+
+    function onVRSessionStart() {
+      isVRActive = true;
+      document.getElementById('vr-status').textContent = 'VR 활성화됨';
+      document.getElementById('enter-vr').style.display = 'none';
+      document.getElementById('exit-vr').style.display = 'inline-block';
+      
+      // VR 환경에 맞게 UI 조정
+      document.getElementById('vr-ui').classList.add('vr-hidden');
+      document.getElementById('vr-hint').classList.add('vr-hidden');
+    }
+
+    function onVRSessionEnd() {
+      isVRActive = false;
+      document.getElementById('vr-status').textContent = 'VR 준비됨';
+      document.getElementById('enter-vr').style.display = 'inline-block';
+      document.getElementById('exit-vr').style.display = 'none';
+      
+      // 일반 환경으로 UI 복원
+      document.getElementById('vr-ui').classList.remove('vr-hidden');
+      document.getElementById('vr-hint').classList.remove('vr-hidden');
+    }
+
+    function onSelectStart(event) {
+      const controller = event.target;
+      // VR 컨트롤러 선택 이벤트 처리
+      console.log('VR 컨트롤러 선택 시작');
+    }
+
+    function onSelectEnd(event) {
+      const controller = event.target;
+      // VR 컨트롤러 선택 종료 이벤트 처리
+      console.log('VR 컨트롤러 선택 종료');
+    }
+
+    function onWindowResize() {
+      if (!isVRActive) {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      }
+    }
+
+    // ========= Video or Placeholder =========
+    const video = document.createElement('video');
+    video.playsInline = true; video.loop = true; video.muted = true; video.crossOrigin='anonymous';
+    const videoTex = new THREE.VideoTexture(video);
+    videoTex.colorSpace = THREE.SRGBColorSpace;
+
+    const ph = document.createElement('canvas'); ph.width=1920; ph.height=1080;
+    const pctx = ph.getContext('2d');
+    const g = pctx.createLinearGradient(0,0,1920,1080);
+    g.addColorStop(0,"#2f2f2f"); g.addColorStop(1,"#5a5a5a");
+    pctx.fillStyle=g; pctx.fillRect(0,0,1920,1080);
+    pctx.fillStyle="#bbb"; pctx.font="64px system-ui"; pctx.textAlign="center"; pctx.textBaseline="middle";
+    pctx.fillText("VR Placeholder — Upload a video",960,540);
+    const placeholderTex = new THREE.CanvasTexture(ph);
+    placeholderTex.colorSpace = THREE.SRGBColorSpace;
+
+    let sourceTex = placeholderTex;
+    let baseW = 1920, baseH = 1080;
+
+    // ========= One mask per side =========
+    function newMask(){
+      const c=document.createElement('canvas'); c.width=baseW; c.height=baseH;
+      const ctx=c.getContext('2d'); ctx.fillStyle='black'; ctx.fillRect(0,0,baseW,baseH);
+      const tex=new THREE.CanvasTexture(c);
+      tex.minFilter=THREE.LinearFilter; tex.magFilter=THREE.LinearFilter; tex.needsUpdate=true;
+      return {canvas:c, ctx, tex};
+    }
+    let maskLeft = newMask();
+    let maskRight= newMask();
+
+    function resetMasks(){
+      maskLeft = newMask(); maskRight = newMask();
+      bindMasks();
+    }
+    function clearSide(side){
+      const m = (side==='left') ? maskLeft : maskRight;
+      m.ctx.globalCompositeOperation='source-over';
+      m.ctx.fillStyle='black'; m.ctx.fillRect(0,0,baseW,baseH);
+      m.tex.needsUpdate=true;
+    }
+
+    // ========= VR 환경용 셰이더 =========
+    const makeMat = ()=> new THREE.ShaderMaterial({
+      uniforms:{
+        map:{value:sourceTex}, texSize:{value:new THREE.Vector2(baseW,baseH)},
+        mask:{value:null}, mode:{value:0},
+      },
+      vertexShader:`attribute vec2 aUv; varying vec2 vUv;
+        void main(){ vUv=aUv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+      fragmentShader:`precision highp float;
+        uniform sampler2D map, mask; uniform int mode; varying vec2 vUv;
+        void main(){
+          vec4 base = texture2D(map, vUv);
+          float g = dot(base.rgb, vec3(0.299,0.587,0.114));
+          vec4 gray = vec4(vec3(g), base.a);
+          if(mode==0){ gl_FragColor = base; return; }
+          if(mode==1){ gl_FragColor = gray; return; }
+          float m = texture2D(mask, vUv).r;
+          gl_FragColor = mix(base, gray, clamp(m,0.0,1.0));
+        }`,
+      transparent:false
+    });
+
+    const matLeft = makeMat();
+    const matRight= makeMat();
+    function bindMasks(){
+      matLeft.uniforms.mask.value  = maskLeft.tex;
+      matRight.uniforms.mask.value = maskRight.tex;
+    }
+    bindMasks();
+
+    // ========= VR 환경용 패널 =========
+    let meshLeft, meshRight, ovMaskL, ovMaskR;
+    let leftRect=null, rightRect=null;
+    const overlayMat = (r,g,b)=> new THREE.ShaderMaterial({
+      uniforms:{mask:{value:null}},
+      vertexShader:`attribute vec2 aUv; varying vec2 vUv; void main(){ vUv=aUv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+      fragmentShader:`precision highp float; varying vec2 vUv; uniform sampler2D mask;
+        void main(){ float a = texture2D(mask,vUv).r * 0.35; gl_FragColor=vec4(${r},${g},${b}, a); }`,
+      transparent:true, depthWrite:false
+    });
+    const matOvL = overlayMat(1.0,0.0,0.0);
+    const matOvR = overlayMat(0.0,0.55,1.0);
+
+    function rebuildPanels(){
+      [meshLeft,meshRight,ovMaskL,ovMaskR].forEach(m=>{ if(m){ scene.remove(m); m.geometry?.dispose?.(); }});
+      
+      // VR 환경에 맞는 크기 조정
+      const distance = 2.5; // VR에서 화면까지의 거리
+      const height = 1.5;   // VR 화면 높이
+      const width = height * (16/9); // 16:9 비율
+      
+      const vidW = (sourceTex===videoTex ? (video.videoWidth||baseW) : baseW);
+      const vidH = (sourceTex===videoTex ? (video.videoHeight||baseH): baseH);
+      const aspect = vidW/Math.max(1,vidH);
+      
+      const panelW = width * 0.4; // 각 패널 너비
+      const panelH = height;
+
+      const makeQuad=(xCenter)=>{
+        const x0=xCenter-panelW/2, x1=xCenter+panelW/2, y0=-panelH/2, y1=panelH/2;
+        const pos=new Float32Array([ x0,y0,-distance, x1,y0,-distance, x1,y1,-distance,  x0,y0,-distance, x1,y1,-distance, x0,y1,-distance ]);
+        const uvs=new Float32Array([ 0,0, 1,0, 1,1,  0,0, 1,1, 0,1 ]);
+        const g=new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.BufferAttribute(pos,3));
+        g.setAttribute('aUv', new THREE.BufferAttribute(uvs,2));
+        return g;
+      };
+
+      const gl = makeQuad(-width/4), gr = makeQuad(width/4);
+      meshLeft  = new THREE.Mesh(gl, matLeft);
+      meshRight = new THREE.Mesh(gr, matRight);
+      scene.add(meshLeft, meshRight);
+
+      ovMaskL = new THREE.Mesh(gl.clone(), matOvL);
+      ovMaskR = new THREE.Mesh(gr.clone(), matOvR);
+      ovMaskL.visible = ovMaskR.visible = document.getElementById('showMask').checked;
+      scene.add(ovMaskL, ovMaskR);
+      matOvL.uniforms.mask.value = maskLeft.tex;
+      matOvR.uniforms.mask.value = maskRight.tex;
+
+      matLeft.uniforms.texSize.value.set(baseW, baseH);
+      matRight.uniforms.texSize.value.set(baseW, baseH);
+      matLeft.uniforms.map.value  = sourceTex;
+      matRight.uniforms.map.value = sourceTex;
+    }
+    rebuildPanels();
+
+    // ========= UI 이벤트 핸들러 =========
+    const $ = id=>document.getElementById(id);
+    
+    $('fileVideo').addEventListener('change', e=>{
+      const f=e.target.files?.[0]; if(!f) return;
+      const url=URL.createObjectURL(f);
+      video.src=url;
+      video.onloadedmetadata=()=>{
+        baseW = video.videoWidth||1920; baseH = video.videoHeight||1080;
+        const rescale = (m)=>{
+          const tmp=document.createElement('canvas'); tmp.width=baseW; tmp.height=baseH;
+          tmp.getContext('2d').drawImage(m.canvas, 0,0, baseW, baseH);
+          m.canvas.width=baseW; m.canvas.height=baseH; m.ctx=m.canvas.getContext('2d');
+          m.ctx.drawImage(tmp,0,0); m.tex.needsUpdate=true;
+        };
+        rescale(maskLeft); rescale(maskRight);
+        matLeft.uniforms.texSize.value.set(baseW,baseH);
+        matRight.uniforms.texSize.value.set(baseW,baseH);
+        sourceTex = videoTex;
+        rebuildPanels();
+        video.play().catch(()=>{});
+      };
+    });
+    
+    $('play').onclick = async ()=>{
+      if(sourceTex===videoTex && !video.paused){ video.pause(); }
+      else { if(sourceTex===videoTex) await video.play().catch(()=>{}); }
+    };
+
+    $('showMask').onchange = ()=>{ ovMaskL.visible=ovMaskR.visible = $('showMask').checked; };
+
+    const modeToInt = (s)=> ({none:0, full:1, stripe:2}[s] ?? 0);
+    $('leftMode').onchange  = ()=>{ matLeft.uniforms.mode.value  = modeToInt($('leftMode').value); };
+    $('rightMode').onchange = ()=>{ matRight.uniforms.mode.value = modeToInt($('rightMode').value); };
+    
+    $('leftMode').dispatchEvent(new Event('change'));
+    $('rightMode').dispatchEvent(new Event('change'));
+
+    $('clearLeft').onclick = ()=>clearSide('left');
+    $('clearRight').onclick= ()=>clearSide('right');
+
+    // ========= VR 에디터 =========
+    const editorWrap = $('vr-editor');
+    $('toggleEditor').onclick=()=>{ 
+      editorWrap.style.display = (editorWrap.style.display==='none' || !editorWrap.style.display) ? 'flex' : 'none'; 
+      drawEditor(); 
+    };
+    $('closeEditor').onclick = ()=>{ editorWrap.style.display='none'; };
+
+    const editorCanvas = $('vr-editor-canvas');
+    const ectx = editorCanvas.getContext('2d');
+    const editSideSel=$('editSide');
+    const fname=$('fname');
+    const saveBtn=$('saveMask'), loadInput=$('loadMask'), clearCur=$('clearCurrent');
+
+    function drawEditor(){
+      ectx.clearRect(0,0,400,225);
+      if(sourceTex===videoTex && video.readyState>=2){
+        const tmp=document.createElement('canvas'); tmp.width=400; tmp.height=225;
+        const tctx=tmp.getContext('2d'); tctx.drawImage(video, 0,0,400,225);
+        ectx.drawImage(tmp,0,0);
+      }else{
+        ectx.fillStyle="#111"; ectx.fillRect(0,0,400,225);
+      }
+      
+      const m = (editSideSel.value==='left')? maskLeft : maskRight;
+      ectx.save(); ectx.globalAlpha=0.35; ectx.drawImage(m.canvas,0,0,400,225); ectx.restore();
+
+      if(dragging){
+        const x0 = Math.min(dragStartX, dragCurrX);
+        const x1 = Math.max(dragStartX, dragCurrX);
+        ectx.save();
+        ectx.fillStyle = (editSideSel.value==='left') ? "rgba(255,64,64,0.25)" : "rgba(64,160,255,0.25)";
+        ectx.strokeStyle= (editSideSel.value==='left') ? "rgba(255,64,64,0.9)"  : "rgba(64,160,255,0.9)";
+        ectx.lineWidth=2;
+        ectx.fillRect(x0, 0, x1-x0, 225);
+        ectx.strokeRect(x0, 0, x1-x0, 225);
+        ectx.restore();
+      }
+    }
+
+    let dragging=false, dragStartX=0, dragCurrX=0;
+    editorCanvas.addEventListener('pointerdown', e=>{
+      const rect=editorCanvas.getBoundingClientRect();
+      dragging=true; dragStartX = e.clientX-rect.left; dragCurrX = dragStartX; drawEditor();
+    });
+    editorCanvas.addEventListener('pointermove', e=>{
+      if(!dragging) return;
+      const rect=editorCanvas.getBoundingClientRect();
+      dragCurrX = e.clientX-rect.left; drawEditor();
+    });
+    window.addEventListener('pointerup', ()=>{
+      if(!dragging) return; dragging=false;
+      const x0 = Math.max(0, Math.min(400, Math.min(dragStartX, dragCurrX)));
+      const x1 = Math.max(0, Math.min(400, Math.max(dragStartX, dragCurrX)));
+      const m = (editSideSel.value==='left')? maskLeft : maskRight;
+      m.ctx.globalCompositeOperation='source-over';
+      m.ctx.fillStyle='black'; m.ctx.fillRect(0,0,baseW,baseH);
+      const sx = Math.round(x0 * baseW / 400);
+      const sw = Math.max(1, Math.round((x1-x0) * baseW / 400));
+      m.ctx.fillStyle='white';
+      m.ctx.fillRect(sx, 0, sw, baseH);
+      m.tex.needsUpdate=true;
+      drawEditor();
+    });
+
+    clearCur.onclick = ()=>{
+      const m = (editSideSel.value==='left')? maskLeft : maskRight;
+      m.ctx.globalCompositeOperation='source-over';
+      m.ctx.fillStyle='black'; m.ctx.fillRect(0,0,baseW,baseH);
+      m.tex.needsUpdate=true; drawEditor();
+    };
+
+    saveBtn.onclick=()=>{
+      const base=(fname.value||'mask').trim();
+      const suf = (editSideSel.value==='left')? 'Lt' : 'Rt';
+      const m = (editSideSel.value==='left')? maskLeft : maskRight;
+      const a=document.createElement('a');
+      a.href = m.canvas.toDataURL('image/png');
+      a.download = `${base}_${suf}.png`;
+      a.click();
+    };
+    
+    loadInput.addEventListener('change', e=>{
+      const f=e.target.files?.[0]; if(!f) return;
+      const url=URL.createObjectURL(f); const img=new Image(); img.crossOrigin='anonymous';
+      img.onload=()=>{
+        const m = (editSideSel.value==='left')? maskLeft : maskRight;
+        m.ctx.globalCompositeOperation='source-over';
+        m.ctx.fillStyle='black'; m.ctx.fillRect(0,0,baseW,baseH);
+        m.ctx.drawImage(img, 0,0, baseW, baseH);
+        m.tex.needsUpdate=true; drawEditor();
+      };
+      img.src=url;
+    });
+
+    // ========= 초기화 및 렌더링 =========
+    initVR();
+    
+    renderer.setAnimationLoop(()=>{
+      if(sourceTex===videoTex && video.readyState>=2) videoTex.needsUpdate = true;
+      renderer.render(scene, camera);
+    });
+  </script>
+</body>
+</html>
